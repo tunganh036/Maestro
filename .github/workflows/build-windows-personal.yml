@@ -1,0 +1,73 @@
+name: Build Windows (personal fork)
+
+# Builds an unsigned Windows installer from this fork's own source.
+# No secrets are used: no code signing, no Sentry DSN, so the build sends no crash telemetry.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-windows-personal.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-win:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Setup Windows build tools
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Setup Python for node-gyp
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Rebuild native modules from source
+        run: npm run postinstall
+        env:
+          npm_config_build_from_source: true
+
+      - name: Build application
+        run: npm run build
+
+      - name: Package for Windows (unsigned)
+        shell: bash
+        # Point the auto-updater at this fork, so the installed app never pulls upstream binaries.
+        run: >
+          npx electron-builder --win --publish never
+          --config.publish.owner=${{ github.repository_owner }}
+          --config.publish.repo=${{ github.event.repository.name }}
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: SHA256 of installers
+        shell: bash
+        run: |
+          cd release
+          sha256sum *.exe | tee SHA256SUMS.txt
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: maestro-windows
+          path: |
+            release/*.exe
+            release/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
